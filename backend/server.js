@@ -6,6 +6,7 @@ const cors = require("cors");
 
 const app = express();
 
+const { NotFoundError }= require("./errors");
 
 app.use(cors({
     origin: "http://localhost:5173",
@@ -21,6 +22,7 @@ app.use(session({
         sameSite: 'lax',
         maxAge: 1000*60*60 } 
 }));
+
 
 app.get("/health", (req,res) => {
     res.json({status: 200});
@@ -204,16 +206,12 @@ app.patch("/playlists/:id", async (req, res) => {
         return res.status(400).json({ error: "Invalid playlist name" });
     }
     
-    try {
-        const result = await pool.query("UPDATE playlists SET name = $1 WHERE id = $2 and user_id = $3 RETURNING id, name", [name.trim(), playlistId, userId]);
-        if (result.rows.length === 0) {
-            return res.status(404).json({ error: "Playlist not found" });
-        }
-        res.status(200).json(result.rows[0]);
-    }catch (error) {
-        console.error(error);
-        res.status(500).json({ error: "Internal Server Error" });
+    const result = await pool.query("UPDATE playlists SET name = $1 WHERE id = $2 and user_id = $3 RETURNING id, name", [name.trim(), playlistId, userId]);
+
+    if(result.rows.length === 0) {
+        throw new NotFoundError("Playlist not found");
     }
+    return res.status(200).json(result.rows[0]);
 });
 
 app.delete("/playlists/:id", async (req, res) => {
@@ -226,17 +224,12 @@ app.delete("/playlists/:id", async (req, res) => {
     if (!Number.isInteger(playlistId) || playlistId <= 0) {
         return res.status(400).json({ error: "Invalid playlist ID" });
     }
-    
-    try {
-        const result = await pool.query("DELETE FROM playlists WHERE id = $1 and user_id = $2 RETURNING id", [playlistId, userId]);
-        if (result.rows.length === 0) {
-            return res.status(404).json({ error: "Playlist not found" });
-        }
-        res.status(204).end();
-    }catch(error){
-        console.error(error);
-        res.status(500).json({ error: "Internal Server Error" });
+
+    const result = await pool.query("DELETE FROM playlists WHERE id = $1 and user_id = $2 RETURNING id", [playlistId, userId]);
+    if (result.rows.length === 0) {       
+        throw new NotFoundError("Playlist not found");
     }
+    return res.status(204).end();
 });
 
 app.get("/songs", async (req, res) => {
@@ -391,6 +384,17 @@ app.post("/playlists/:id/songs", async (req, res) => {
         console.error(error);
         res.status(500).json({ error: "Internal Server Error" });
     }
+});
+
+app.use((err, req, res, next) => {
+
+    if (err instanceof NotFoundError) {
+        return res.status(err.statusCode).json({ error: err.message });
+    }else{
+        console.error(err);
+        return res.status(500).json({ error: "Internal Server Error" });
+    }
+
 });
 
 app.listen(3000, () => {
