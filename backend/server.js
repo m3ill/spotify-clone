@@ -6,7 +6,7 @@ const cors = require("cors");
 
 const app = express();
 
-const { AppError ,NotFoundError, ConflictError }= require("./errors");
+const { AppError ,NotFoundError, ConflictError, BadRequestError }= require("./errors");
 
 app.use(cors({
     origin: "http://localhost:5173",
@@ -23,25 +23,27 @@ app.use(session({
         maxAge: 1000*60*60 } 
 }));
 
+function isPositiveInt32(value) {
+    if(Number.isInteger(value) && value > 0 && value <= 2147483647) {
+        return true;
+    }
+    return false;
+}
+
 
 app.get("/health", (req,res) => {
     res.json({status: 200});
 });
 
 app.get("/users", async (req, res) => {
-    try {
-        const result = await pool.query("SELECT id,username,display_name,bio FROM users ORDER BY id ASC");
-        res.json(result.rows);
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: "Internal Server Error" });
-    }
+    const result = await pool.query("SELECT id,username,display_name,bio FROM users ORDER BY id ASC");
+    res.json(result.rows);
 });
 
 app.get("/users/:id", async (req, res) => {
     const userId = Number(req.params.id);
-    if(!Number.isInteger(userId)||userId <= 0) {
-        return res.status(400).json({ error: "Invalid user ID" });
+    if(!isPositiveInt32(userId)) {
+        throw new BadRequestError("Invalid user ID");
     }
     const result = await pool.query("SELECT id,username,display_name,bio FROM users WHERE id = $1", [userId]);
     if (result.rows.length === 0) {
@@ -58,7 +60,7 @@ app.post("/auth/register", async (req, res) => {
     if (typeof username !== "string"||typeof display_name !== "string"||
         typeof bio !== "string"||typeof email !== "string"||typeof password !== "string"||username.trim() === "" || display_name.trim() === ""|| !emailPattern.test(email.trim()) ||
         password.length < 15 || password.length > 128||username.trim().length > 50 || display_name.trim().length > 100 || bio.trim().length > 500|| email.trim().length > 254) {
-        return res.status(400).json({ error: "Missing required fields" });
+        throw new BadRequestError("Missing required fields");
     }
 
     try {
@@ -84,7 +86,7 @@ app.post("/auth/login", async (req, res) => {
     const { email, password } = req.body;
 
     if(typeof email !== "string" || typeof password !== "string" || email.trim() === "" || password === "") {
-        return res.status(400).json({ error: "Missing required fields" });
+        throw new BadRequestError("Missing required fields");
     }
 
     try{
@@ -191,8 +193,8 @@ app.patch("/playlists/:id", async (req, res) => {
     }
 
     const playlistId = Number(req.params.id);
-    if (!Number.isInteger(playlistId) || playlistId <= 0) {
-        return res.status(400).json({ error: "Invalid playlist ID" });
+    if (!isPositiveInt32(playlistId)) {
+        throw new BadRequestError("Invalid playlist ID");
     }
     const name = req.body.name;
     if (typeof name !== "string" || name.trim() === "" || name.trim().length > 60) {
@@ -214,8 +216,8 @@ app.delete("/playlists/:id", async (req, res) => {
     }
     
     const playlistId = Number(req.params.id);
-    if (!Number.isInteger(playlistId) || playlistId <= 0) {
-        return res.status(400).json({ error: "Invalid playlist ID" });
+    if (!isPositiveInt32(playlistId)) {
+        throw new BadRequestError("Invalid playlist ID");
     }
 
     const result = await pool.query("DELETE FROM playlists WHERE id = $1 and user_id = $2 RETURNING id", [playlistId, userId]);
@@ -233,8 +235,8 @@ app.delete("/playlists/:id/songs/:songId", async (req, res) => {
     
     const playlistId = Number(req.params.id);
     const songId = Number(req.params.songId);
-    if (!Number.isInteger(playlistId) || playlistId <= 0 || playlistId > 2147483647 || !Number.isInteger(songId) || songId <= 0 || songId > 2147483647) {
-        return res.status(400).json({ error: "Invalid playlist ID or song ID" });
+    if (!isPositiveInt32(playlistId) || !isPositiveInt32(songId)) {
+        throw new BadRequestError("Invalid playlist ID or song ID");
     }
 
     const playlist = await pool.query("SELECT id FROM playlists WHERE id = $1 AND user_id = $2", [playlistId, userId]);
@@ -250,21 +252,15 @@ app.delete("/playlists/:id/songs/:songId", async (req, res) => {
 });
 
 app.get("/songs", async (req, res) => {
-    try {
-        const result = await pool.query("SELECT id,title,duration_seconds FROM songs ORDER BY id ASC");
+    const result = await pool.query("SELECT id,title,duration_seconds FROM songs ORDER BY id ASC");
         
-        res.status(200).json(result.rows);
-
-    }catch(error){
-        console.log(error);
-        res.status(500).json({ error: "Internal Server Error" });
-    }
+    res.status(200).json(result.rows);
 });
 
 app.get("/songs/:id", async (req, res) => {
     const songId = Number(req.params.id);
-    if (!Number.isInteger(songId) || songId <= 0) {
-        return res.status(400).json({ error: "Invalid song ID" });
+    if (!isPositiveInt32(songId)) {
+        throw new BadRequestError("Invalid song ID");
     }
     const result = await pool.query("SELECT id,title,duration_seconds FROM songs WHERE id = $1", [songId]);
     if(result.rows.length === 0) {
@@ -278,36 +274,31 @@ app.post("/songs", async (req, res) => {
 
     const {title, duration_seconds} = req.body ?? {};
     if (typeof title !== "string" || title.trim() === "" || title.trim().length > 200) {
-        return res.status(400).json({ error: "Invalid song title" });
+        throw new BadRequestError("Invalid song title");
     }
-    if (!Number.isInteger(duration_seconds) || duration_seconds <= 0 || duration_seconds > 2147483647) {
-        return res.status(400).json({ error: "Invalid song duration" });
+    if (!isPositiveInt32(duration_seconds)) {
+        throw new BadRequestError("Invalid song duration");
     }
 
-    try {
-        const result = await pool.query("INSERT INTO songs (title, duration_seconds) VALUES ($1, $2) RETURNING id, title, duration_seconds", [title.trim(), duration_seconds]);
-        res.status(201).json(result.rows[0]);
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: "Internal Server Error" });
-    }
+    const result = await pool.query("INSERT INTO songs (title, duration_seconds) VALUES ($1, $2) RETURNING id, title, duration_seconds", [title.trim(), duration_seconds]);
+    res.status(201).json(result.rows[0]);
 });
 
 app.patch("/songs/:id", async (req, res) => {
     const songId = Number(req.params.id);
-    if (!Number.isInteger(songId) || songId <= 0) {
-        return res.status(400).json({ error: "Invalid song ID" });
+    if (!isPositiveInt32(songId)) {
+        throw new BadRequestError("Invalid song ID");
     }
 
     const {title, duration_seconds} = req.body ?? {};
     if(title === undefined  && duration_seconds === undefined) {
-        return res.status(400).json({error: "At least one field is required"});
+        throw new BadRequestError("At least one field is required");
     }
     if(title !== undefined && (typeof title !== "string" || title.trim() === "" || title.trim().length > 200)) {
-        return res.status(400).json({ error: "Invalid song title" });
+        throw new BadRequestError("Invalid song title");
     }
-    if(duration_seconds !== undefined && (!Number.isInteger(duration_seconds) || duration_seconds <= 0 || duration_seconds > 2147483647)) {
-        return res.status(400).json({ error: "Invalid song duration" });
+    if(duration_seconds !== undefined && (!isPositiveInt32(duration_seconds))) {
+        throw new BadRequestError("Invalid song duration");
     }
     const result = await pool.query("UPDATE songs SET title = COALESCE($1, title), duration_seconds = COALESCE($2, duration_seconds) WHERE id = $3 RETURNING id, title, duration_seconds", [title?.trim(), duration_seconds, songId]);
         
@@ -324,8 +315,8 @@ app.get("/playlists/:id/songs", async (req, res) => {
         return res.status(401).json({ error: "Unauthorized" });
     }
     const playlistId = Number(req.params.id);
-    if (!Number.isInteger(playlistId) || playlistId <= 0 || playlistId > 2147483647) {
-        return res.status(400).json({ error: "Invalid playlist ID" });
+    if (!isPositiveInt32(playlistId)) {
+        throw new BadRequestError("Invalid playlist ID");
     }
 
     
@@ -355,12 +346,12 @@ app.post("/playlists/:id/songs", async (req, res) => {
         return res.status(401).json({ error: "Unauthorized" });
     }
     const playlistId = Number(req.params.id);
-    if (!Number.isInteger(playlistId) || playlistId <= 0 || playlistId > 2147483647) {
-        return res.status(400).json({ error: "Invalid playlist ID" });
+    if (!isPositiveInt32(playlistId)) {
+        throw new BadRequestError("Invalid playlist ID");
     }
     const { songId } = req.body ?? {};
-    if (!Number.isInteger(songId) || songId <= 0 || songId > 2147483647) {
-        return res.status(400).json({ error: "Invalid song ID" });
+    if (!isPositiveInt32(songId)) {
+        throw new BadRequestError("Invalid song ID");
     }
 
     try{

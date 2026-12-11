@@ -20,9 +20,17 @@ class ConflictError extends AppError {
     }
 }
 
+class BadRequestError extends AppError {
+    constructor(message) {
+        super(message, 400);
+        this.name = "BadRequestError";
+    }
+}
+
 
 module.exports = {
     NotFoundError: NotFoundError,
     ConflictError: ConflictError,
+    BadRequestError: BadRequestError,
     AppError: AppError
 };
