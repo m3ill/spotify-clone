@@ -4,6 +4,8 @@ Backend öğrenmek için geliştirilen, Spotify görünümünden esinlenen Türk
 
 > Eğitim projesidir; Spotify ile bağlantılı değildir. Gerçek Spotify hesabına bağlanmaz ve ses dosyası oynatmaz. Oynatıcı, örnek şarkılar üzerinden durum ve süre simülasyonu yapar.
 
+> **Durum: öğrenme projesi, tamamlandı (Aralık 2026).** Staja hazırlık sırasında backend temellerini öğrenmek için yazıldı ve ilk seviye hedefiyle (CRUD, oturum, sahiplik kontrolü, merkezi hata yönetimi) kapatıldı. Yeni özellik planlanmıyor.
+
 ## Özellikler
 
 - Masaüstü ve mobil arayüz, arama, tür filtreleme ve kitaplık.

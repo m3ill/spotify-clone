@@ -6,7 +6,7 @@ const cors = require("cors");
 
 const app = express();
 
-const { AppError ,NotFoundError, ConflictError, BadRequestError }= require("./errors");
+const { AppError ,NotFoundError, ConflictError, BadRequestError, UnauthorizedError}= require("./errors");
 
 app.use(cors({
     origin: "http://localhost:5173",
@@ -54,7 +54,7 @@ app.get("/users/:id", async (req, res) => {
 });
 
 app.post("/auth/register", async (req, res) => {
-    const { username, display_name, bio = "" ,email,password} = req.body;
+    const { username, display_name, bio = "" ,email,password} = req.body?? {};
     const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     if (typeof username !== "string"||typeof display_name !== "string"||
@@ -82,69 +82,58 @@ app.post("/auth/register", async (req, res) => {
     
 });
 
-app.post("/auth/login", async (req, res) => {
-    const { email, password } = req.body;
+app.post("/auth/login", async (req, res, next) => {
+    const { email, password } = req.body?? {};
 
     if(typeof email !== "string" || typeof password !== "string" || email.trim() === "" || password === "") {
         throw new BadRequestError("Missing required fields");
     }
-
-    try{
-        const result = await pool.query("SELECT id, username, display_name, password_hash FROM users WHERE email = $1", [email.trim()]);
+    const result = await pool.query("SELECT id, username, display_name, password_hash FROM users WHERE email = $1", [email.trim()]);
         if(result.rows.length === 0) {
-            return res.status(401).json({ error: "Invalid email or password" });
+            throw new UnauthorizedError("Invalid email or password");
         }
         
         const user = result.rows[0];
         if(!user.password_hash) {
-            return res.status(401).json({ error: "Invalid email or password" });
+            throw new UnauthorizedError("Invalid email or password");
         }
         const isValidPassword = await argon2.verify(user.password_hash, password);
         if(!isValidPassword) {
-            return res.status(401).json({ error: "Invalid email or password" });
+            throw new UnauthorizedError("Invalid email or password");
         }
 
         req.session.regenerate((err) => {
             if (err) {
-                console.error(err);
-                return res.status(500).json({ error: "Internal Server Error" });
+                return next(err);
             }
             req.session.userId = user.id;
             res.status(200).json({ id : user.id, username: user.username, display_name : user.display_name }); 
 
         })
 
-    }catch(error){
-        console.error(error);
-        res.status(500).json({ error: "Internal Server Error" });
-    }
+
 });
 
 app.get("/me", async (req, res) => {
     const userId = req.session.userId;
     if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
+        throw new UnauthorizedError("Unauthorized");
     }
-    try{
-        const result = await pool.query("SELECT id,username,display_name,bio FROM users WHERE id = $1", [userId]);
+    const result = await pool.query("SELECT id,username,display_name,bio FROM users WHERE id = $1", [userId]);
 
-        if(result.rows.length === 0) {
-            return res.status(401).json({ error: "User not found" });
-        }
-        const user = result.rows[0];
-        return res.status(200).json({ id: user.id, username: user.username, display_name: user.display_name, bio: user.bio });
-
-    }catch(error){
-        console.log(error);
-        res.status(500).json({ error: "Internal Server Error" });
+    if(result.rows.length === 0) {
+            throw new UnauthorizedError("User not found");
     }
+    const user = result.rows[0];
+    return res.status(200).json({ id: user.id, username: user.username, display_name: user.display_name, bio: user.bio });
+
+
 });
 
-app.post("/auth/logout", (req, res) => {
+app.post("/auth/logout", (req, res, next) => {
     req.session.destroy((err) => {
         if (err) {
-            console.error(err);
-            return res.status(500).json({ error: "Internal Server Error" });
+            return next(err);
         }
         res.clearCookie("connect.sid");
         res.status(204).end();
@@ -155,50 +144,39 @@ app.post("/auth/logout", (req, res) => {
 app.post("/playlists", async (req, res) => {
     const userId = req.session.userId;
     if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
+        throw new UnauthorizedError("Unauthorized");
     }
-    const name = req.body.name;
+    const name = req.body?.name;
     if (typeof name !== "string" || name.trim() === "" || name.trim().length > 60) {
-        return res.status(400).json({ error: "Invalid playlist name" });
+        throw new BadRequestError("Invalid playlist name");
     }
     
-    try {
-        const result = await pool.query("INSERT INTO playlists (user_id, name) VALUES ($1, $2) RETURNING id, name", [userId, name.trim()]);
-        res.status(201).json(result.rows[0]);
-    }catch (error) {
-        console.error(error);
-        res.status(500).json({ error: "Internal Server Error" });
-    }
+    const result = await pool.query("INSERT INTO playlists (user_id, name) VALUES ($1, $2) RETURNING id, name", [userId, name.trim()]);
+    res.status(201).json(result.rows[0]);
 });
 
 app.get("/playlists", async (req, res) => {
     const userId = req.session.userId;
     if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
+        throw new UnauthorizedError("Unauthorized");
     }
-
-    try {
-        const result = await pool.query("SELECT id, name FROM playlists WHERE user_id = $1 ORDER BY id ASC", [userId]);
-        res.status(200).json(result.rows);
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ error: "Internal Server Error" });
-    }
+    const result = await pool.query("SELECT id, name FROM playlists WHERE user_id = $1 ORDER BY id ASC", [userId]);
+    res.status(200).json(result.rows);
 });
 
 app.patch("/playlists/:id", async (req, res) => {
     const userId = req.session.userId;
     if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
+        throw new UnauthorizedError("Unauthorized");
     }
 
     const playlistId = Number(req.params.id);
     if (!isPositiveInt32(playlistId)) {
         throw new BadRequestError("Invalid playlist ID");
     }
-    const name = req.body.name;
+    const name = req.body?.name;
     if (typeof name !== "string" || name.trim() === "" || name.trim().length > 60) {
-        return res.status(400).json({ error: "Invalid playlist name" });
+        throw new BadRequestError("Invalid playlist name");
     }
     
     const result = await pool.query("UPDATE playlists SET name = $1 WHERE id = $2 and user_id = $3 RETURNING id, name", [name.trim(), playlistId, userId]);
@@ -212,7 +190,7 @@ app.patch("/playlists/:id", async (req, res) => {
 app.delete("/playlists/:id", async (req, res) => {
     const userId = req.session.userId;
     if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
+        throw new UnauthorizedError("Unauthorized");
     }
     
     const playlistId = Number(req.params.id);
@@ -230,7 +208,7 @@ app.delete("/playlists/:id", async (req, res) => {
 app.delete("/playlists/:id/songs/:songId", async (req, res) => {
     const userId = req.session.userId;
     if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
+        throw new UnauthorizedError("Unauthorized");
     }
     
     const playlistId = Number(req.params.id);
@@ -312,7 +290,7 @@ app.patch("/songs/:id", async (req, res) => {
 app.get("/playlists/:id/songs", async (req, res) => {
     const userId = req.session.userId;
     if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
+        throw new UnauthorizedError("Unauthorized");
     }
     const playlistId = Number(req.params.id);
     if (!isPositiveInt32(playlistId)) {
@@ -343,7 +321,7 @@ app.get("/playlists/:id/songs", async (req, res) => {
 app.post("/playlists/:id/songs", async (req, res) => {
     const userId = req.session.userId;
     if (!userId) {
-        return res.status(401).json({ error: "Unauthorized" });
+        throw new UnauthorizedError("Unauthorized");
     }
     const playlistId = Number(req.params.id);
     if (!isPositiveInt32(playlistId)) {
